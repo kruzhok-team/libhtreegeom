@@ -660,54 +660,14 @@ static int htree_convert_edges_geometry_to_absolute_points(HTDocument* doc)
 	
 	for (HTree* tree = doc->trees; tree; tree = tree->next) {
 		for (HTreeEdge* edge = tree->edges; edge; edge = edge->next) {
-			if (edge->source && (edge->source->rect || edge->source->point) &&
-				edge->target && (edge->target->rect || edge->target->point)) {
-				if (edge->source_point) {
-					if (edge->source->rect) {
-						res = htree_convert_point_geometry_to_absolute(edge->source_point,
-																	   edge->source->rect,
-																	   doc->edge_coord_format);
-					} else {
-						res = htree_convert_point_geometry_to_absolute(edge->source_point,
-																	   edge->source->point,
-																	   doc->edge_coord_format);
-					}
-					if (res != HTREE_OK) {
-						return res;
-					}
-				}
-				if (edge->target_point) {
-					if (edge->target->rect) {
-						res = htree_convert_point_geometry_to_absolute(edge->target_point,
-																	   edge->target->rect,
-																	   doc->edge_coord_format);
-					} else {
-						res = htree_convert_point_geometry_to_absolute(edge->target_point,
-																	   edge->target->point,
-																	   doc->edge_coord_format);
-					}
-					if (res != HTREE_OK) {
-						return res;
-					}
-				}
-				if (edge->polyline) {
-					for (HTreePolyline* pl = edge->polyline; pl; pl = pl->next) {
-						if (edge->source->rect) {
-							res = htree_convert_point_geometry_to_absolute(&(pl->point),
-																		   edge->source->rect,
-																		   doc->edge_pl_coord_format);
-						} else {
-							res = htree_convert_point_geometry_to_absolute(&(pl->point),
-																		   edge->source->point,
-																		   doc->edge_pl_coord_format);
-						}
-						if (res != HTREE_OK) {
-							return res;
-						}
-					}
-				}
-			} else {
-				// drop edge geometry if invalid
+			int both_ends = edge->source && (edge->source->rect || edge->source->point) &&
+							edge->target && (edge->target->rect || edge->target->point);
+			if (edge->type == htEdgeTransition && !both_ends) {
+				/* A transition whose endpoint frame has no geometry: drop its
+				   stored geometry so the layout reconstruct re-routes it. A
+				   transition's routing is derived, so discarding it when an end
+				   is unplaced is correct (the update-geometry / partial-geometry
+				   pipeline depends on this). */
 				if (edge->source_point) {
 					htree_destroy_point(edge->source_point);
 					edge->source_point = NULL;
@@ -727,7 +687,63 @@ static int htree_convert_edges_geometry_to_absolute_points(HTDocument* doc)
 				if (edge->polyline) {
 					htree_destroy_polyline(edge->polyline);
 					edge->polyline = NULL;
-				}			
+				}
+			} else {
+				/* Each end is converted against its own frame node and an end
+				   whose frame has no geometry keeps its stored point. A comment
+				   link (htEdgeLink/htEdgeChunkLink) is a user-drawn attachment,
+				   so it is never dropped: a link to a transition between
+				   label-only states keeps its endpoints across save and every
+				   undo snapshot (polygon P-11/P-12). The to-format pass is the
+				   per-endpoint inverse, so an unconvertible point survives the
+				   round trip in its stored (relative) form. */
+				if (edge->source_point && edge->source &&
+					(edge->source->rect || edge->source->point)) {
+					if (edge->source->rect) {
+						res = htree_convert_point_geometry_to_absolute(edge->source_point,
+																	   edge->source->rect,
+																	   doc->edge_coord_format);
+					} else {
+						res = htree_convert_point_geometry_to_absolute(edge->source_point,
+																	   edge->source->point,
+																	   doc->edge_coord_format);
+					}
+					if (res != HTREE_OK) {
+						return res;
+					}
+				}
+				if (edge->target_point && edge->target &&
+					(edge->target->rect || edge->target->point)) {
+					if (edge->target->rect) {
+						res = htree_convert_point_geometry_to_absolute(edge->target_point,
+																	   edge->target->rect,
+																	   doc->edge_coord_format);
+					} else {
+						res = htree_convert_point_geometry_to_absolute(edge->target_point,
+																	   edge->target->point,
+																	   doc->edge_coord_format);
+					}
+					if (res != HTREE_OK) {
+						return res;
+					}
+				}
+				if (edge->polyline && edge->source &&
+					(edge->source->rect || edge->source->point)) {
+					for (HTreePolyline* pl = edge->polyline; pl; pl = pl->next) {
+						if (edge->source->rect) {
+							res = htree_convert_point_geometry_to_absolute(&(pl->point),
+																		   edge->source->rect,
+																		   doc->edge_pl_coord_format);
+						} else {
+							res = htree_convert_point_geometry_to_absolute(&(pl->point),
+																		   edge->source->point,
+																		   doc->edge_pl_coord_format);
+						}
+						if (res != HTREE_OK) {
+							return res;
+						}
+					}
+				}
 			}
 		}
 	}
@@ -1357,50 +1373,62 @@ static int htree_convert_edges_geometry_to_format_points(HTDocument* doc,
 	
 	for (HTree* tree = doc->trees; tree; tree = tree->next) {
 		for (HTreeEdge* edge = tree->edges; edge; edge = edge->next) {
-			if (edge->source && (edge->source->rect || edge->source->point) &&
-				edge->target && (edge->target->rect || edge->target->point)) {
-				if (edge->source_point) {
+			int both_ends = edge->source && (edge->source->rect || edge->source->point) &&
+							edge->target && (edge->target->rect || edge->target->point);
+			/* The per-endpoint inverse of the to-absolute pass. A transition
+			   whose endpoint frame has no geometry keeps its points untouched
+			   (the reconstruct owns its routing); every other edge - and any
+			   edge with both frames placed - converts each end against its own
+			   frame and keeps an end whose frame has none, so a comment link's
+			   endpoints are never converted in one direction only (which would
+			   corrupt them) and survive the round trip (polygon P-11/P-12). */
+			if (edge->type == htEdgeTransition && !both_ends) {
+				continue;
+			}
+			if (edge->source_point && edge->source &&
+				(edge->source->rect || edge->source->point)) {
+				if (edge->source->rect) {
+					res = htree_convert_point_geometry_to_format(edge->source_point,
+																 edge->source->rect,
+																 edge_format);
+				} else {
+					res = htree_convert_point_geometry_to_format(edge->source_point,
+																 edge->source->point,
+																 edge_format);
+				}
+				if (res != HTREE_OK) {
+					return res;
+				}
+			}
+			if (edge->target_point && edge->target &&
+				(edge->target->rect || edge->target->point)) {
+				if (edge->target->rect) {
+					res = htree_convert_point_geometry_to_format(edge->target_point,
+																 edge->target->rect,
+																 edge_format);
+				} else {
+					res = htree_convert_point_geometry_to_format(edge->target_point,
+																 edge->target->point,
+																 edge_format);
+				}
+				if (res != HTREE_OK) {
+					return res;
+				}
+			}
+			if (edge->polyline && edge->source &&
+				(edge->source->rect || edge->source->point)) {
+				for (HTreePolyline* pl = edge->polyline; pl; pl = pl->next) {
 					if (edge->source->rect) {
-						res = htree_convert_point_geometry_to_format(edge->source_point,
+						res = htree_convert_point_geometry_to_format(&(pl->point),
 																	 edge->source->rect,
-																	 edge_format);
+																	 edge_pl_format);
 					} else {
-						res = htree_convert_point_geometry_to_format(edge->source_point,
+						res = htree_convert_point_geometry_to_format(&(pl->point),
 																	 edge->source->point,
-																	 edge_format);
+																	 edge_pl_format);
 					}
 					if (res != HTREE_OK) {
 						return res;
-					}
-				}
-				if (edge->target_point) {
-					if (edge->target->rect) {
-						res = htree_convert_point_geometry_to_format(edge->target_point,
-																	 edge->target->rect,
-																	 edge_format);
-					} else {
-						res = htree_convert_point_geometry_to_format(edge->target_point,
-																	 edge->target->point,
-																	 edge_format);
-					}
-					if (res != HTREE_OK) {
-						return res;
-					}
-				}
-				if (edge->polyline) {
-					for (HTreePolyline* pl = edge->polyline; pl; pl = pl->next) {
-						if (edge->source->rect) {
-							res = htree_convert_point_geometry_to_format(&(pl->point),
-																		 edge->source->rect,
-																		 edge_pl_format);
-						} else {
-							res = htree_convert_point_geometry_to_format(&(pl->point),
-																		 edge->source->point,
-																		 edge_pl_format);
-						}
-						if (res != HTREE_OK) {
-							return res;
-						}
 					}
 				}
 			}

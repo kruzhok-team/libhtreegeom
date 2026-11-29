@@ -1,0 +1,9 @@
+=== built (absolute) ===
+source point: (150; 150)
+target point: (40; 0)
+to format: 0
+source point: (-50; 0)
+target point: (40; 0)
+to absolute: 0
+source point: (150; 150)
+target point: (40; 0)

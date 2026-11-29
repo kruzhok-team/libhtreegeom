@@ -4,6 +4,12 @@
 
 Fixed:
 - a zero-width or zero-height node rect no longer throws from the exception.
+- a comment link (`htEdgeLink`/`htEdgeChunkLink`) keeps the endpoint whose frame
+  node has no geometry across a coordinate-format round trip, converting each end
+  against its own frame instead of destroying the whole edge's geometry when one
+  end is unplaced (a subject link to a transition between label-only states lost
+  its endpoints on save and on every undo snapshot). A transition still drops its
+  geometry when an end is unplaced, so the layout reconstruct re-routes it.
 
 ## Version 1.3.0
 
